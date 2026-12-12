@@ -172,3 +172,5 @@ pyvenv.cfg
 .env
 .env.*
 !.env.template
+
+.env*

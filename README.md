@@ -12,9 +12,14 @@ docker compose up --build
 
 The API listens on `http://localhost:8000`.
 
+Food search uses USDA FoodData Central. Set `USDA_FDC_API_KEY` on the API server for a dedicated quota.
+To enable optional meal-photo estimates, nutrition-label reading, and voice transcription, set
+`OPENAI_API_KEY` on the API server and restart it. The app sends media only when users choose
+to submit a photo or finish a recording for transcription.
+
 ## Hosted Deployment
 
-The repo is configured for Vercel's FastAPI/Python runtime through `api/index.py` and `vercel.json`.
+Vercel loads `backend.main:app` from the entrypoint configured in `pyproject.toml`.
 
 For hosted environments, use managed Postgres instead of the local Docker Compose database. The recommended Vercel path is a marketplace Postgres provider such as Neon, then set:
 

@@ -8,7 +8,9 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Date,
     ForeignKey,
+    Index,
 )
 from sqlalchemy.orm import declarative_base, declared_attr
 from sqlalchemy.sql import func
@@ -29,7 +31,11 @@ class StandardColMixin(object):
 
 
 class FoodEntry(StandardColMixin, Base):
+    __table_args__ = (Index("ix_foodentry_user_date", "user_id", "date", "id"),)
 
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=True)
+    meal = Column(String(12), nullable=True)
+    favorite = Column(Boolean, nullable=False, default=False, server_default="false")
     food_name = Column(String, nullable=False)
     category = Column(String, nullable=True)
     date = Column(DateTime, default=func.now(), nullable=False)
@@ -75,6 +81,80 @@ class User(StandardColMixin, Base):
     email = Column(String, nullable=False)
     first_name = Column(String, nullable=False)
     last_name = Column(String, nullable=False)
+
+
+class NutritionGoal(Base):
+    __tablename__ = "nutrition_goal"
+
+    user_id = Column(Integer, ForeignKey("user.id"), primary_key=True)
+    calories = Column(Float, nullable=True)
+    proteins = Column(Float, nullable=True)
+    carbohydrates = Column(Float, nullable=True)
+    fats = Column(Float, nullable=True)
+
+
+class WeightLog(Base):
+    __tablename__ = "weight_log"
+
+    user_id = Column(Integer, ForeignKey("user.id"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    kilograms = Column(Float, nullable=False)
+
+
+class DiaryActivity(StandardColMixin, Base):
+    __table_args__ = (Index("ix_diaryactivity_user_day", "user_id", "day"),)
+
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    day = Column(Date, nullable=False)
+    kind = Column(String(10), nullable=False)
+    label = Column(String(100), nullable=False)
+    amount = Column(Float, nullable=False)
+
+
+class SavedMeal(StandardColMixin, Base):
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    items = Column(JSON, nullable=False)
+    servings = Column(Integer, nullable=False, default=1)
+    instructions = Column(String(4000), nullable=True)
+
+
+class PlannedMeal(StandardColMixin, Base):
+    __table_args__ = (Index("ix_plannedmeal_user_day", "user_id", "day"),)
+
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    day = Column(Date, nullable=False)
+    meal = Column(String(12), nullable=False)
+    name = Column(String(100), nullable=False)
+    items = Column(JSON, nullable=False)
+    servings = Column(Float, nullable=False, default=1)
+    logged = Column(Boolean, nullable=False, default=False)
+
+
+class SavedPlanTemplate(StandardColMixin, Base):
+    __tablename__ = "saved_plan_template"
+
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    items = Column(JSON, nullable=False)
+
+
+class GroceryCheck(Base):
+    __tablename__ = "grocery_check"
+
+    user_id = Column(Integer, ForeignKey("user.id"), primary_key=True)
+    week_start = Column(Date, primary_key=True)
+    item_key = Column(String(500), primary_key=True)
+
+
+class FastSession(StandardColMixin, Base):
+    user_id = Column(Integer, ForeignKey("user.id"), nullable=False, index=True)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_fastsession_one_active", "user_id", unique=True, postgresql_where=ended_at.is_(None)),
+    )
 
 
 # # Food Model

@@ -2,21 +2,21 @@ import hashlib
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, validator
-from datetime import datetime
+from datetime import date as calendar_date, datetime
 
 
 class UserSignIn(BaseModel):
     email: str
-    password: str
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class User(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=80)
+    password: str = Field(min_length=1, max_length=1024)
     password_hash: Optional[str] = None
-    email: str
-    first_name: str
-    last_name: str
+    email: str = Field(max_length=254)
+    first_name: str = Field(max_length=80)
+    last_name: str = Field(max_length=80)
 
     # @validator("username")
     # def username_must_contain_underscore(cls, v):
@@ -47,8 +47,18 @@ class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ProfileUpdate(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    first_name: str = Field(min_length=1, max_length=80)
+    last_name: str = Field(min_length=1, max_length=80)
+
+
+Meal = Literal["breakfast", "lunch", "dinner", "snack"]
+
+
 class FoodEntryBase(BaseModel):
     food_name: str
+    meal: Optional[Meal] = None
     category: Optional[str] = None
     date: Optional[datetime] = None
     portion_size: Optional[Dict[str, Any]] = None
@@ -82,10 +92,113 @@ class FoodEntryCreate(FoodEntryBase):
     pass
 
 
+class FoodEntryUpdate(BaseModel):
+    food_name: Optional[str] = Field(default=None, min_length=1)
+    meal: Optional[Meal] = None
+    date: Optional[datetime] = None
+    portion_size: Optional[Dict[str, Any]] = None
+    calories: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    macronutrients: Optional[Dict[str, Any]] = None
+    micronutrients: Optional[Dict[str, Any]] = None
+    favorite: bool = False
+
+
 class FoodEntryRead(FoodEntryBase):
     id: int
+    favorite: bool = False
     created_time: Optional[datetime] = None
     updated_time: Optional[datetime] = None
+
+
+class NutritionGoals(BaseModel):
+    calories: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    proteins: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    carbohydrates: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    fats: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WeightEntry(BaseModel):
+    day: calendar_date
+    kilograms: float = Field(gt=0, allow_inf_nan=False)
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActivityEntry(BaseModel):
+    day: calendar_date
+    kind: Literal["water", "exercise"]
+    label: str = Field(min_length=1, max_length=100)
+    amount: float = Field(gt=0, le=10000, allow_inf_nan=False)
+
+
+class ActivityRead(ActivityEntry):
+    id: int
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SaveMeal(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    entry_ids: list[int] = Field(min_length=1, max_length=40)
+    servings: int = Field(default=1, ge=1, le=100)
+    instructions: Optional[str] = Field(default=None, max_length=4000)
+
+
+class CustomMealCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    servings: int = Field(default=1, ge=1, le=100)
+    calories_per_serving: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    proteins_per_serving: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    carbohydrates_per_serving: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    fats_per_serving: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    ingredients: list[str] = Field(default_factory=list, max_length=40)
+    instructions: Optional[str] = Field(default=None, max_length=4000)
+    source_url: Optional[str] = Field(default=None, max_length=500)
+    source_label: Optional[str] = Field(default=None, max_length=200)
+
+
+class PlanTemplateItem(BaseModel):
+    day_offset: int = Field(ge=0, le=6)
+    meal: Meal
+    saved_meal_id: int = Field(gt=0)
+    servings: float = Field(default=1, gt=0, le=100, allow_inf_nan=False)
+
+
+class SavePlanTemplate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    items: list[PlanTemplateItem] = Field(min_length=1, max_length=28)
+
+
+class ApplyPlanTemplate(BaseModel):
+    start: calendar_date
+
+
+class PlanSuggestionRequest(BaseModel):
+    start: calendar_date
+    days: int = Field(default=7, ge=1, le=7)
+    exclude_ingredients: list[str] = Field(default_factory=list, max_length=30)
+
+
+class ScheduleMeal(BaseModel):
+    saved_meal_id: int
+    day: calendar_date
+    meal: Meal
+    servings: float = Field(default=1, gt=0, le=100, allow_inf_nan=False)
+
+
+class GroceryCheckUpdate(BaseModel):
+    week_start: calendar_date
+    item_key: str = Field(min_length=1, max_length=500)
+    checked: bool
+
+
+class FastRead(BaseModel):
+    id: int
+    started_at: datetime
+    ended_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TextRequest(BaseModel):
