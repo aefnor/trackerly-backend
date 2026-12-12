@@ -5,6 +5,7 @@ does not persist or cache catalog responses.
 """
 
 import re
+import asyncio
 from typing import Any
 
 import httpx
@@ -16,7 +17,41 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 async def search_recipes(params: dict[str, Any]) -> dict[str, Any]:
-    return await _get(API_BASE, params)
+    payload = await _get(API_BASE, params)
+    results = payload.get("results")
+    query = str(params.get("q", "")).strip()
+    if results or len(query.split()) < 2:
+        return payload
+
+    # The upstream catalog searches multiword phrases literally. When that
+    # yields nothing, search each term and return clearly labeled related ideas.
+    terms = [term for term in re.findall(r"[\w'-]+", query) if len(term) > 1][:4]
+    if len(terms) < 2:
+        return payload
+    alternatives = await asyncio.gather(
+        *(_get(API_BASE, {**params, "q": term}) for term in terms)
+    )
+    lists = [item.get("results", []) for item in alternatives]
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    while any(lists) and len(merged) < int(params.get("limit", 20)):
+        for items in lists:
+            while items:
+                recipe = items.pop(0)
+                slug = recipe.get("slug")
+                if slug and slug not in seen:
+                    seen.add(slug)
+                    merged.append(recipe)
+                    break
+            if len(merged) >= int(params.get("limit", 20)):
+                break
+
+    payload["results"] = merged
+    payload["total"] = len(merged)
+    payload["search_note"] = (
+        f"No exact match for {query}; showing recipes related to individual words in your search."
+    ) if merged else None
+    return payload
 
 
 async def get_recipe(slug: str) -> dict[str, Any]:

@@ -12,6 +12,12 @@ docker compose up --build
 
 The API listens on `http://localhost:8000`.
 
+Run the recipe-catalog search tests with the standard library test runner:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
 Food search uses USDA FoodData Central. Set `USDA_FDC_API_KEY` on the API server for a dedicated quota.
 To enable optional meal-photo estimates, nutrition-label reading, and voice transcription, set
 `OPENAI_API_KEY` on the API server and restart it. The app sends media only when users choose
