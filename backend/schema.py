@@ -1,7 +1,7 @@
 import hashlib
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, validator
 from datetime import date as calendar_date, datetime
 
 
@@ -132,6 +132,14 @@ class HealthDailySummary(BaseModel):
     active_energy_kcal: Optional[float] = Field(default=None, ge=0, le=30000, allow_inf_nan=False)
     exercise_minutes: Optional[float] = Field(default=None, ge=0, le=1440, allow_inf_nan=False)
     weight_kg: Optional[float] = Field(default=None, gt=0, le=1000, allow_inf_nan=False)
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def round_step_count(cls, value):
+        # HealthKit may return a fractional aggregate even though steps are counts.
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return round(value)
+        return value
 
 
 class HealthDailySummaryRead(HealthDailySummary):
