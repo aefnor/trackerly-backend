@@ -101,6 +101,29 @@ class WeightLog(Base):
     kilograms = Column(Float, nullable=False)
 
 
+class HealthDailySummary(Base):
+    """Minimal daily aggregates imported from a user's phone health store."""
+
+    __tablename__ = "health_daily_summary"
+    user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    platform = Column(String(12), primary_key=True)
+    day = Column(Date, primary_key=True)
+    steps = Column(Integer, nullable=True)
+    active_energy_kcal = Column(Float, nullable=True)
+    exercise_minutes = Column(Float, nullable=True)
+    weight_kg = Column(Float, nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class HealthSyncConnection(Base):
+    __tablename__ = "health_sync_connection"
+    user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    platform = Column(String(12), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=True, server_default="true")
+    consented_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_synced_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class DiaryActivity(StandardColMixin, Base):
     __table_args__ = (Index("ix_diaryactivity_user_day", "user_id", "day"),)
 

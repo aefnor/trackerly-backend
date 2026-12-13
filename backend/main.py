@@ -17,9 +17,11 @@ from sqlalchemy.ext.asyncio.session import (
 )
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.sql import select
+from sqlalchemy import delete
 from backend.models import (
-    Base, DiaryActivity, FastSession, FoodEntry, GroceryCheck, NutritionGoal,
-    PlannedMeal, SavedMeal, SavedPlanTemplate, User, WeightLog,
+    Base, DiaryActivity, FastSession, FoodEntry, GroceryCheck, HealthDailySummary,
+    HealthSyncConnection, NutritionGoal, PlannedMeal, SavedMeal, SavedPlanTemplate,
+    User, WeightLog,
 )
 import datetime
 from backend.food import analyze_food_sentence_locally
@@ -522,6 +524,97 @@ async def delete_weight(
     if entry is not None:
         await db.delete(entry)
         await db.commit()
+
+
+@app.get("/health-sync/daily/", response_model=list[schema.HealthDailySummaryRead])
+async def list_health_daily_summaries(
+    start_day: datetime.date | None = None,
+    end_day: datetime.date | None = None,
+    platform: str | None = Query(default=None, pattern="^(ios|android)$"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    today = datetime.date.today()
+    start_day = start_day or today - datetime.timedelta(days=29)
+    end_day = end_day or today
+    if start_day > end_day or (end_day - start_day).days > 365:
+        raise HTTPException(status_code=422, detail="Choose a date range of 366 days or less.")
+
+    query = select(HealthDailySummary).where(
+        HealthDailySummary.user_id == user.id,
+        HealthDailySummary.day >= start_day,
+        HealthDailySummary.day <= end_day,
+    )
+    if platform:
+        query = query.where(HealthDailySummary.platform == platform)
+    return (await db.scalars(query.order_by(HealthDailySummary.day.desc()))).all()
+
+
+@app.put("/health-sync/daily/", response_model=schema.HealthSyncStatus)
+async def sync_health_daily_summaries(
+    batch: schema.HealthSyncBatch,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    await db.execute(
+        insert(HealthSyncConnection)
+        .values(user_id=user.id, platform=batch.platform, enabled=True, consented_at=now, last_synced_at=now)
+        .on_conflict_do_update(
+            index_elements=["user_id", "platform"],
+            set_={"enabled": True, "last_synced_at": now},
+        )
+    )
+    values = [
+        {
+            "user_id": user.id,
+            "platform": batch.platform,
+            **summary.model_dump(),
+            "updated_at": now,
+        }
+        for summary in batch.summaries
+    ]
+    if values:
+        await db.execute(
+            insert(HealthDailySummary)
+            .values(values)
+            .on_conflict_do_update(
+                index_elements=["user_id", "platform", "day"],
+                set_={
+                    "steps": insert(HealthDailySummary).excluded.steps,
+                    "active_energy_kcal": insert(HealthDailySummary).excluded.active_energy_kcal,
+                    "exercise_minutes": insert(HealthDailySummary).excluded.exercise_minutes,
+                    "weight_kg": insert(HealthDailySummary).excluded.weight_kg,
+                    "updated_at": now,
+                },
+            )
+        )
+    await db.commit()
+    return schema.HealthSyncStatus(
+        platform=batch.platform,
+        enabled=True,
+        consented_at=now,
+        last_synced_at=now,
+    )
+
+
+@app.delete("/health-sync/{platform}/", status_code=204)
+async def disconnect_health_sync(
+    platform: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if platform not in {"ios", "android"}:
+        raise HTTPException(status_code=422, detail="Unsupported health platform.")
+    await db.execute(delete(HealthDailySummary).where(
+        HealthDailySummary.user_id == user.id,
+        HealthDailySummary.platform == platform,
+    ))
+    await db.execute(delete(HealthSyncConnection).where(
+        HealthSyncConnection.user_id == user.id,
+        HealthSyncConnection.platform == platform,
+    ))
+    await db.commit()
 
 
 @app.get("/diary-activity/", response_model=list[schema.ActivityRead])

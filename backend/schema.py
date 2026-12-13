@@ -126,6 +126,33 @@ class WeightEntry(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class HealthDailySummary(BaseModel):
+    day: calendar_date
+    steps: Optional[int] = Field(default=None, ge=0, le=300000)
+    active_energy_kcal: Optional[float] = Field(default=None, ge=0, le=30000, allow_inf_nan=False)
+    exercise_minutes: Optional[float] = Field(default=None, ge=0, le=1440, allow_inf_nan=False)
+    weight_kg: Optional[float] = Field(default=None, gt=0, le=1000, allow_inf_nan=False)
+
+
+class HealthDailySummaryRead(HealthDailySummary):
+    platform: Literal["ios", "android"]
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class HealthSyncBatch(BaseModel):
+    platform: Literal["ios", "android"]
+    summaries: List[HealthDailySummary] = Field(max_length=60)
+
+
+class HealthSyncStatus(BaseModel):
+    platform: Literal["ios", "android"]
+    enabled: bool
+    consented_at: datetime
+    last_synced_at: Optional[datetime] = None
+
+
 class ActivityEntry(BaseModel):
     day: calendar_date
     kind: Literal["water", "exercise"]
