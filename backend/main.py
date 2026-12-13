@@ -24,7 +24,7 @@ from sqlalchemy.sql import select
 from sqlalchemy import delete
 from backend.models import (
     Base, DiaryActivity, FastSession, FoodEntry, GroceryCheck, HealthDailySummary,
-    HealthSyncConnection, NutritionGoal, PlannedMeal, SavedMeal, SavedPlanTemplate,
+    HealthSyncConnection, HealthWorkout, NutritionGoal, PlannedMeal, SavedMeal, SavedPlanTemplate,
     User, WeightLog,
 )
 import datetime
@@ -614,6 +614,70 @@ async def sync_health_daily_summaries(
     )
 
 
+@app.get("/health-sync/workouts/", response_model=list[schema.HealthWorkoutRead])
+async def list_health_workouts(
+    platform: str | None = Query(default=None, pattern="^(ios|android)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(HealthWorkout).where(HealthWorkout.user_id == user.id)
+    if platform:
+        query = query.where(HealthWorkout.platform == platform)
+    return (await db.scalars(query.order_by(HealthWorkout.start_at.desc()).limit(limit))).all()
+
+
+@app.put("/health-sync/workouts/", response_model=schema.HealthSyncStatus)
+async def sync_health_workouts(
+    batch: schema.HealthWorkoutBatch,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    await db.execute(
+        insert(HealthSyncConnection)
+        .values(user_id=user.id, platform=batch.platform, enabled=True, consented_at=now, last_synced_at=now)
+        .on_conflict_do_update(
+            index_elements=["user_id", "platform"],
+            set_={"enabled": True, "last_synced_at": now},
+        )
+    )
+    values = [
+        {
+            "user_id": user.id,
+            "platform": batch.platform,
+            **workout.model_dump(),
+            "updated_at": now,
+        }
+        for workout in batch.workouts
+    ]
+    if values:
+        await db.execute(
+            insert(HealthWorkout)
+            .values(values)
+            .on_conflict_do_update(
+                index_elements=["user_id", "platform", "workout_id"],
+                set_={
+                    "activity_type": insert(HealthWorkout).excluded.activity_type,
+                    "start_at": insert(HealthWorkout).excluded.start_at,
+                    "end_at": insert(HealthWorkout).excluded.end_at,
+                    "duration_seconds": insert(HealthWorkout).excluded.duration_seconds,
+                    "active_energy_kcal": insert(HealthWorkout).excluded.active_energy_kcal,
+                    "distance_m": insert(HealthWorkout).excluded.distance_m,
+                    "source_name": insert(HealthWorkout).excluded.source_name,
+                    "updated_at": now,
+                },
+            )
+        )
+    await db.commit()
+    return schema.HealthSyncStatus(
+        platform=batch.platform,
+        enabled=True,
+        consented_at=now,
+        last_synced_at=now,
+    )
+
+
 @app.delete("/health-sync/{platform}/", status_code=204)
 async def disconnect_health_sync(
     platform: str,
@@ -625,6 +689,10 @@ async def disconnect_health_sync(
     await db.execute(delete(HealthDailySummary).where(
         HealthDailySummary.user_id == user.id,
         HealthDailySummary.platform == platform,
+    ))
+    await db.execute(delete(HealthWorkout).where(
+        HealthWorkout.user_id == user.id,
+        HealthWorkout.platform == platform,
     ))
     await db.execute(delete(HealthSyncConnection).where(
         HealthSyncConnection.user_id == user.id,

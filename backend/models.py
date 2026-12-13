@@ -115,6 +115,23 @@ class HealthDailySummary(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class HealthWorkout(Base):
+    """Workout details imported from a connected device health store."""
+
+    __tablename__ = "health_workout"
+    user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    platform = Column(String(12), primary_key=True)
+    workout_id = Column(String(64), primary_key=True)
+    activity_type = Column(String(64), nullable=False)
+    start_at = Column(DateTime(timezone=True), nullable=False)
+    end_at = Column(DateTime(timezone=True), nullable=False)
+    duration_seconds = Column(Float, nullable=False)
+    active_energy_kcal = Column(Float, nullable=True)
+    distance_m = Column(Float, nullable=True)
+    source_name = Column(String(128), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class HealthSyncConnection(Base):
     __tablename__ = "health_sync_connection"
     user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)

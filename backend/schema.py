@@ -154,6 +154,29 @@ class HealthSyncBatch(BaseModel):
     summaries: List[HealthDailySummary] = Field(max_length=60)
 
 
+class HealthWorkoutEntry(BaseModel):
+    workout_id: str = Field(min_length=1, max_length=64)
+    activity_type: str = Field(min_length=1, max_length=64)
+    start_at: datetime
+    end_at: datetime
+    duration_seconds: float = Field(ge=0, le=86400, allow_inf_nan=False)
+    active_energy_kcal: Optional[float] = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
+    distance_m: Optional[float] = Field(default=None, ge=0, le=1000000, allow_inf_nan=False)
+    source_name: Optional[str] = Field(default=None, max_length=128)
+
+
+class HealthWorkoutRead(HealthWorkoutEntry):
+    platform: Literal["ios", "android"]
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class HealthWorkoutBatch(BaseModel):
+    platform: Literal["ios", "android"]
+    workouts: List[HealthWorkoutEntry] = Field(max_length=500)
+
+
 class HealthSyncStatus(BaseModel):
     platform: Literal["ios", "android"]
     enabled: bool
