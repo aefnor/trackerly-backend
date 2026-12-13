@@ -1,11 +1,15 @@
 import asyncio
+import logging
 import math
 from secrets import token_hex
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from backend import schema
 from backend.recipe_catalog import get_recipe as get_catalog_recipe
 from backend.recipe_catalog import search_recipes as search_catalog_recipes
-from fastapi import FastAPI, HTTPException, Depends, Query
+from fastapi import FastAPI, HTTPException, Depends, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from sqlalchemy import func, inspect, text
@@ -82,6 +86,18 @@ SessionLocal = async_sessionmaker(bind=engine, expire_on_commit=False)
 
 # FastAPI App
 app = FastAPI()
+logger = logging.getLogger(__name__)
+
+
+@app.exception_handler(RequestValidationError)
+async def log_validation_error(request: Request, exc: RequestValidationError):
+    # Keep diagnostics useful without putting submitted health data in logs.
+    issues = [
+        {"location": error.get("loc", ()), "message": error.get("msg", "Invalid value")}
+        for error in exc.errors()
+    ]
+    logger.warning("Request validation failed: path=%s issues=%s", request.url.path, issues)
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 # cors
 app.add_middleware(
