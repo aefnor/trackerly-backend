@@ -87,6 +87,7 @@ SessionLocal = async_sessionmaker(bind=engine, expire_on_commit=False)
 # FastAPI App
 app = FastAPI()
 logger = logging.getLogger(__name__)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @app.exception_handler(RequestValidationError)
@@ -349,12 +350,12 @@ async def analyze_food_sentence(
         usda_values = {
             "calories": nutrition.get("calories_per_portion"),
             **(nutrition.get("macronutrients") or {}),
-            "micronutrients": nutrition.get("micronutrients") or {},
+            "micronutrient_details": nutrition.get("micronutrients") or {},
             "fiber_content": nutrition.get("fiber_content"),
             "sugar": nutrition.get("sugar") or {},
             "sodium": nutrition.get("sodium"),
             "cholesterol": nutrition.get("cholesterol"),
-            "fats": nutrition.get("fats") or {},
+            "fat_details": nutrition.get("fats") or {},
         }
         comparisons = []
         for key in ("calories", "carbohydrates", "proteins", "fats"):
@@ -362,8 +363,15 @@ async def analyze_food_sentence(
             catalog_value = usda_values.get(key)
             if guessed is None or catalog_value is None:
                 continue
-            denominator = max(abs(float(guessed)), abs(float(catalog_value)), 1.0)
-            comparisons.append(max(0.0, 1 - abs(float(guessed) - float(catalog_value)) / denominator) * 100)
+            try:
+                guessed_number = float(guessed)
+                catalog_number = float(catalog_value)
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(guessed_number) and math.isfinite(catalog_number)):
+                continue
+            denominator = max(abs(guessed_number), abs(catalog_number), 1.0)
+            comparisons.append(max(0.0, 1 - abs(guessed_number - catalog_number) / denominator) * 100)
         match_percent = round(sum(comparisons) / len(comparisons), 1) if comparisons else 0.0
         use_usda = match_percent < 50
         if use_usda:
@@ -410,12 +418,12 @@ async def analyze_food_sentence(
             selected_values={
                 "calories": parsed.get("calories_per_portion"),
                 **(parsed.get("macronutrients") or {}),
-                "micronutrients": parsed.get("micronutrients") or {},
+                "micronutrient_details": parsed.get("micronutrients") or {},
                 "fiber_content": parsed.get("fiber_content"),
                 "sugar": parsed.get("sugar") or {},
                 "sodium": parsed.get("sodium"),
                 "cholesterol": parsed.get("cholesterol"),
-                "fats": parsed.get("fats") or {},
+                "fat_details": parsed.get("fats") or {},
             },
         ))
         await db.commit()
