@@ -301,6 +301,30 @@ def voice_transcription(request: VoiceRequest, user: User = Depends(get_current_
     return {"text": transcribe_meal(request)}
 
 
+def _apply_model_nutrition(parsed: dict, estimate: dict[str, float]) -> None:
+    for key, target in (("fiber_g", "fiber_content"),):
+        if key in estimate:
+            parsed[target] = f"{estimate[key]:.1f} g"
+    if "sugar_g" in estimate:
+        parsed["sugar"] = {"total": f"{estimate['sugar_g']:.1f} g"}
+    if "sodium_mg" in estimate:
+        parsed["sodium"] = f"{estimate['sodium_mg']:.0f} mg"
+    if "cholesterol_mg" in estimate:
+        parsed["cholesterol"] = f"{estimate['cholesterol_mg']:.0f} mg"
+    fats = parsed.get("fats") or {}
+    if "fats" in estimate:
+        fats["total"] = estimate["fats"]
+    if "saturated_fat_g" in estimate:
+        fats["saturated_fats"] = f"{estimate['saturated_fat_g']:.1f} g"
+    if "trans_fat_g" in estimate:
+        fats["trans_fats"] = f"{estimate['trans_fat_g']:.1f} g"
+    parsed["fats"] = fats
+    micro_keys = ("calcium_mg", "iron_mg", "potassium_mg", "vitamin_c_mg")
+    micronutrients = parsed.get("micronutrients") or {}
+    micronutrients.update({key: estimate[key] for key in micro_keys if key in estimate})
+    parsed["micronutrients"] = micronutrients
+
+
 @app.post("/analyze-food-sentence/")
 async def analyze_food_sentence(
     request: schema.TextRequest,
@@ -325,6 +349,12 @@ async def analyze_food_sentence(
         usda_values = {
             "calories": nutrition.get("calories_per_portion"),
             **(nutrition.get("macronutrients") or {}),
+            "micronutrients": nutrition.get("micronutrients") or {},
+            "fiber_content": nutrition.get("fiber_content"),
+            "sugar": nutrition.get("sugar") or {},
+            "sodium": nutrition.get("sodium"),
+            "cholesterol": nutrition.get("cholesterol"),
+            "fats": nutrition.get("fats") or {},
         }
         comparisons = []
         for key in ("calories", "carbohydrates", "proteins", "fats"):
@@ -350,6 +380,8 @@ async def analyze_food_sentence(
                 "proteins": estimate_values.get("proteins"),
                 "fats": estimate_values.get("fats"),
             }
+            if request.nutrition_estimate:
+                _apply_model_nutrition(parsed, request.nutrition_estimate)
             selected_source = estimate_source
             parsed["nutrition_source"] = selected_source
             parsed["nutrition_match"] = nutrition["nutrition_match"]
@@ -378,6 +410,12 @@ async def analyze_food_sentence(
             selected_values={
                 "calories": parsed.get("calories_per_portion"),
                 **(parsed.get("macronutrients") or {}),
+                "micronutrients": parsed.get("micronutrients") or {},
+                "fiber_content": parsed.get("fiber_content"),
+                "sugar": parsed.get("sugar") or {},
+                "sodium": parsed.get("sodium"),
+                "cholesterol": parsed.get("cholesterol"),
+                "fats": parsed.get("fats") or {},
             },
         ))
         await db.commit()
@@ -389,6 +427,7 @@ async def analyze_food_sentence(
                 "proteins": request.nutrition_estimate.get("proteins"),
                 "fats": request.nutrition_estimate.get("fats"),
             }
+            _apply_model_nutrition(parsed, request.nutrition_estimate)
         parsed["estimated"] = True
         parsed["nutrition_selected_source"] = "Apple on-device estimate" if request.nutrition_estimate else "Backend heuristic estimate"
         parsed["nutrition_decision"] = "No USDA catalog match was found; using the available estimate."
