@@ -132,6 +132,21 @@ class HealthWorkout(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class NutritionEstimateComparison(Base):
+    """Per-user record of natural-language estimates compared with USDA."""
+
+    __tablename__ = "nutrition_estimate_comparison"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    food_name = Column(String(300), nullable=False)
+    match_percent = Column(Float, nullable=False)
+    selected_source = Column(String(80), nullable=False)
+    estimate_values = Column(JSON, nullable=False)
+    usda_values = Column(JSON, nullable=False)
+    selected_values = Column(JSON, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class HealthSyncConnection(Base):
     __tablename__ = "health_sync_connection"
     user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)

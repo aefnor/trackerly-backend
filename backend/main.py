@@ -24,12 +24,12 @@ from sqlalchemy.sql import select
 from sqlalchemy import delete
 from backend.models import (
     Base, DiaryActivity, FastSession, FoodEntry, GroceryCheck, HealthDailySummary,
-    HealthSyncConnection, HealthWorkout, NutritionGoal, PlannedMeal, SavedMeal, SavedPlanTemplate,
+    HealthSyncConnection, HealthWorkout, NutritionEstimateComparison, NutritionGoal, PlannedMeal, SavedMeal, SavedPlanTemplate,
     User, WeightLog,
 )
 import datetime
 from backend.food import analyze_food_sentence_locally
-from backend.catalog import search_usda
+from backend.catalog import estimate_catalog_nutrition, search_usda
 from backend.photo import PhotoEstimate, PhotoRequest, estimate_photo, photo_estimates_enabled
 from backend.voice import VoiceRequest, transcribe_meal
 from backend.passwords import hash_password, verify_password
@@ -302,10 +302,145 @@ def voice_transcription(request: VoiceRequest, user: User = Depends(get_current_
 
 
 @app.post("/analyze-food-sentence/")
-async def analyze_food_sentence(request: schema.TextRequest):
+async def analyze_food_sentence(
+    request: schema.TextRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed = analyze_food_sentence_locally(request.sentence)
+    portion = parsed.get("portion_size") or {}
+    nutrition = await estimate_catalog_nutrition(
+        parsed.get("food_name") or request.sentence,
+        str(portion.get("amount") or "1"),
+        str(portion.get("unit") or "serving"),
+    )
+    if nutrition:
+        estimate_source = "Apple on-device estimate" if request.nutrition_estimate else "Backend heuristic estimate"
+        estimate_values = request.nutrition_estimate or {
+            "calories": parsed.get("calories_per_portion"),
+            "carbohydrates": (parsed.get("macronutrients") or {}).get("carbohydrates"),
+            "proteins": (parsed.get("macronutrients") or {}).get("proteins"),
+            "fats": (parsed.get("macronutrients") or {}).get("fats"),
+        }
+        usda_values = {
+            "calories": nutrition.get("calories_per_portion"),
+            **(nutrition.get("macronutrients") or {}),
+        }
+        comparisons = []
+        for key in ("calories", "carbohydrates", "proteins", "fats"):
+            guessed = estimate_values.get(key)
+            catalog_value = usda_values.get(key)
+            if guessed is None or catalog_value is None:
+                continue
+            denominator = max(abs(float(guessed)), abs(float(catalog_value)), 1.0)
+            comparisons.append(max(0.0, 1 - abs(float(guessed) - float(catalog_value)) / denominator) * 100)
+        match_percent = round(sum(comparisons) / len(comparisons), 1) if comparisons else 0.0
+        use_usda = match_percent < 50
+        if use_usda:
+            parsed.update(nutrition)
+            selected_source = nutrition["nutrition_source"]
+            parsed["estimated"] = bool(nutrition["nutrition_is_estimated"])
+            decision = f"USDA values selected because the estimate matched by {match_percent:g}% (below 50%)."
+        else:
+            parsed.update(nutrition)
+            parsed["calories_per_portion"] = estimate_values.get("calories")
+            parsed["macronutrients"] = {
+                **(parsed.get("macronutrients") or {}),
+                "carbohydrates": estimate_values.get("carbohydrates"),
+                "proteins": estimate_values.get("proteins"),
+                "fats": estimate_values.get("fats"),
+            }
+            selected_source = estimate_source
+            parsed["nutrition_source"] = selected_source
+            parsed["nutrition_match"] = nutrition["nutrition_match"]
+            parsed["nutrition_match_percent"] = match_percent
+            parsed["nutrition_estimate_values"] = estimate_values
+            parsed["nutrition_usda_values"] = usda_values
+            parsed["estimated"] = True
+            decision = f"{estimate_source} retained; it matched USDA by {match_percent:g}%."
+        parsed["nutrition_match_percent"] = match_percent
+        parsed["nutrition_selected_source"] = selected_source
+        parsed["nutrition_estimate_values"] = estimate_values
+        parsed["nutrition_usda_values"] = usda_values
+        parsed["nutrition_decision"] = decision
+        parsed["user_notes"] = (
+            f"{decision} Catalog match: {nutrition['nutrition_match']} ({nutrition['nutrition_source']}). "
+            f"Portion basis: approximately {nutrition['estimated_grams']:g} g."
+        )
+
+        db.add(NutritionEstimateComparison(
+            user_id=user.id,
+            food_name=str(parsed.get("food_name") or request.sentence)[:300],
+            match_percent=match_percent,
+            selected_source=selected_source[:80],
+            estimate_values=estimate_values,
+            usda_values=usda_values,
+            selected_values={
+                "calories": parsed.get("calories_per_portion"),
+                **(parsed.get("macronutrients") or {}),
+            },
+        ))
+        await db.commit()
+    else:
+        if request.nutrition_estimate:
+            parsed["calories_per_portion"] = request.nutrition_estimate.get("calories")
+            parsed["macronutrients"] = {
+                "carbohydrates": request.nutrition_estimate.get("carbohydrates"),
+                "proteins": request.nutrition_estimate.get("proteins"),
+                "fats": request.nutrition_estimate.get("fats"),
+            }
+        parsed["estimated"] = True
+        parsed["nutrition_selected_source"] = "Apple on-device estimate" if request.nutrition_estimate else "Backend heuristic estimate"
+        parsed["nutrition_decision"] = "No USDA catalog match was found; using the available estimate."
+        parsed["user_notes"] = parsed["nutrition_decision"]
     return {
         "result": "success",
-        "food_name_list_response": analyze_food_sentence_locally(request.sentence),
+        "food_name_list_response": parsed,
+    }
+
+
+@app.get("/nutrition-comparisons/summary/")
+async def nutrition_comparison_summary(
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(
+        select(NutritionEstimateComparison)
+        .where(NutritionEstimateComparison.user_id == user.id)
+        .order_by(NutritionEstimateComparison.created_at.desc())
+        .limit(limit)
+    )).scalars().all()
+    total = await db.scalar(
+        select(func.count(NutritionEstimateComparison.id))
+        .where(NutritionEstimateComparison.user_id == user.id)
+    ) or 0
+    average = await db.scalar(
+        select(func.avg(NutritionEstimateComparison.match_percent))
+        .where(NutritionEstimateComparison.user_id == user.id)
+    )
+    usda_selected = await db.scalar(
+        select(func.count(NutritionEstimateComparison.id)).where(
+            NutritionEstimateComparison.user_id == user.id,
+            NutritionEstimateComparison.selected_source.in_(["USDA FoodData Central", "Open Food Facts"]),
+        )
+    ) or 0
+    return {
+        "total_comparisons": total,
+        "average_match_percent": round(float(average), 1) if average is not None else None,
+        "usda_selected_count": usda_selected,
+        "items": [
+            {
+                "food_name": row.food_name,
+                "match_percent": row.match_percent,
+                "selected_source": row.selected_source,
+                "estimate_values": row.estimate_values,
+                "usda_values": row.usda_values,
+                "selected_values": row.selected_values,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
     }
 
 

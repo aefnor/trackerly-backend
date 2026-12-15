@@ -261,6 +261,7 @@ class FastRead(BaseModel):
 
 class TextRequest(BaseModel):
     sentence: str
+    nutrition_estimate: Optional[Dict[str, float]] = None
 
 
 class UserForgotPassword(BaseModel):

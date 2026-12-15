@@ -127,8 +127,36 @@ def analyze_food_sentence_locally(sentence: str) -> dict:
     cleaned = re.sub(r"^(i|we)\s+(had|ate|drank|got|ordered)\s+", "", normalized)
 
     portion = "1"
+    portion_unit = "serving"
+    number_words = {
+        "a": 1, "an": 1, "one": 1, "two": 2, "three": 3,
+        "four": 4, "five": 5, "six": 6, "half": 0.5,
+    }
+    quantity_match = re.match(
+        r"^(?P<amount>\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|half)\s+"
+        r"(?P<unit>cups?|bowls?|slices?|pieces?|servings?|portions?|eggs?|ounces?|oz|"
+        r"pounds?|lbs?|grams?|g|kilograms?|kg|tablespoons?|tbsp|teaspoons?|tsp|"
+        r"fl\s+oz|milliliters?|ml|liters?|l|scoops?|patties?|fillets?|breasts?|"
+        r"strips?|links?|cookies?|squares?|cans?|bottles?|glasses?)\b(?:\s+of)?\s+",
+        cleaned,
+    )
+    if quantity_match:
+        raw_amount = quantity_match.group("amount")
+        portion = str(number_words.get(raw_amount, raw_amount))
+        raw_unit = quantity_match.group("unit")
+        portion_unit = {
+            "cups": "cup", "bowls": "bowl", "slices": "slice", "pieces": "piece",
+            "servings": "serving", "portions": "portion", "eggs": "egg", "ounces": "oz",
+            "pounds": "lb", "lbs": "lb", "grams": "g", "kilograms": "kg",
+            "tablespoons": "tbsp", "teaspoons": "tsp", "milliliters": "ml",
+            "liters": "l", "scoops": "scoop", "patties": "patty", "fillets": "fillet",
+            "breasts": "breast", "strips": "strip", "links": "link", "cookies": "cookie",
+            "squares": "square", "cans": "can", "bottles": "bottle", "glasses": "glass",
+        }.get(raw_unit, raw_unit)
+        cleaned = cleaned[quantity_match.end():]
+
     for size in ["extra large", "small", "medium", "large", "venti", "grande", "tall"]:
-        if re.search(rf"\b{re.escape(size)}\b", cleaned):
+        if not quantity_match and re.search(rf"\b{re.escape(size)}\b", cleaned):
             portion = size
             break
 
@@ -151,6 +179,7 @@ def analyze_food_sentence_locally(sentence: str) -> dict:
     if milk:
         food_phrase = re.sub(rf"\bwith\s+{re.escape(milk)}", "", food_phrase)
     food_phrase = re.sub(r"\b(a|an|the)\b", "", food_phrase).strip()
+    food_phrase = re.sub(r"^of\s+", "", food_phrase)
     food_phrase = re.sub(r"\s+", " ", food_phrase)
 
     category = "Food"
@@ -246,7 +275,7 @@ def analyze_food_sentence_locally(sentence: str) -> dict:
     if venue:
         notes.append(f"Venue: {venue.title()}.")
 
-    if portion not in ["1", "medium"]:
+    if not quantity_match and portion not in ["1", "medium"]:
         food_name = f"{portion} {food_name}"
 
     return {
@@ -254,7 +283,7 @@ def analyze_food_sentence_locally(sentence: str) -> dict:
         "category": category,
         "portion_size": {
             "amount": portion,
-            "unit": "serving" if category == "Food" else "drink",
+            "unit": portion_unit if quantity_match else ("serving" if category == "Food" else "drink"),
         },
         "calories_per_portion": round(calories),
         "macronutrients": {
